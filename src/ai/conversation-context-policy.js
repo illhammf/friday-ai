@@ -284,7 +284,7 @@ export function selectConversationContext(history, question, {
 
 export function getConversationIntentInstruction(intent) {
   const instructions = {
-    short: 'Pesan terbaru adalah sapaan atau tes singkat. Balas satu kalimat santai seperti teman chat; jangan menyebut "sistem", jangan menawarkan bantuan secara formal, jangan menjelaskan topik lama.',
+    short: 'Pesan terbaru adalah sapaan atau tes singkat. Balas satu kalimat santai seperti teman chat, misalnya "Iyaaa masuk kok 😆" atau "Haiii, kenapa nih? 👀" (variasikan). Jangan menyebut "sistem", jangan menulis "ada yang bisa dibantu", jangan menjelaskan topik lama.',
     laughter: 'Pengguna sedang tertawa. Balas reaksi singkat yang nyambung dengan pertukaran terakhir, tanpa penjelasan baru.',
     clarification: 'Pengguna bingung dengan jawaban terakhirmu. Jelaskan ulang maksudnya dengan lebih sederhana dan langsung, tanpa rentetan permintaan maaf.',
     identity: 'Pesan terbaru menanyakan FRIDAY. Jawab identitas, peran, kemampuan nyata, atau pengembang secara langsung; jangan menambahkan topik teknis lama.',

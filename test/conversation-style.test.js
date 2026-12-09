@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { stripServiceCloser } from '../src/ai/conversation-style.js';
 import assert from 'node:assert/strict';
 import {
   detectConversationStyle,
@@ -60,4 +61,20 @@ test('provides clear style-specific instructions with honest boundaries', () => 
   assert.match(getStyleInstruction('assertive'), /Jangan menghina/);
   assert.match(getStyleInstruction('casual'), /bahasa percakapan/);
   assert.match(getStyleInstruction('unknown'), /NATURAL DAN ADAPTIF/);
+});
+
+test('treats teasing and mock anger as banter but keeps real trouble serious', () => {
+  for (const text of ['Nyenye 🤣', 'Malas sama kamu', 'Aku marahhh 😡', 'dihh nyebelin']) {
+    assert.equal(detectConversationStyle(text), 'banter', text);
+  }
+  for (const text of ['aku marah karena nilaiku jelek 😡', 'aku sedih 🥺', 'error di terminal 😡']) {
+    assert.notEqual(detectConversationStyle(text), 'banter', text);
+  }
+});
+
+test('drops a trailing service offer without emptying or cutting real content', () => {
+  assert.equal(stripServiceCloser('Masuk kok! Ada yang bisa dibantu? 😄'), 'Masuk kok!');
+  assert.equal(stripServiceCloser('Tadi kamu kirim "Tess". Ada hal lain yang ingin kamu bahas?'), 'Tadi kamu kirim "Tess".');
+  assert.equal(stripServiceCloser('Ada yang bisa kubantu?'), 'Ada yang bisa kubantu?');
+  assert.equal(stripServiceCloser('Kamu marah kenapaaa?? 🥺'), 'Kamu marah kenapaaa?? 🥺');
 });

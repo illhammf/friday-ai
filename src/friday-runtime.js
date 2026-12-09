@@ -12,7 +12,11 @@ import {
   groupSenderSessionId,
   initializeDefaultDatabase,
 } from './database/history.js';
-import { detectConversationStyle, getStyleInstruction } from './ai/conversation-style.js';
+import {
+  detectConversationStyle,
+  getStyleInstruction,
+  stripServiceCloser,
+} from './ai/conversation-style.js';
 import {
   generateImage,
   getImageGenerationFailureMessage,
@@ -92,6 +96,7 @@ import {
   generateWithModelFallback,
   getModelChain,
 } from './ai/model-fallback.js';
+import { initializeWithRetry } from './whatsapp/startup-retry.js';
 import whatsapp from 'whatsapp-web.js';
 import qrcode from 'qrcode-terminal';
 import { createRequire } from 'node:module';
@@ -452,7 +457,8 @@ function safeConversationLogMetadata(fields) {
       totalTokens: usage.totalTokenCount,
     });
 
-    return readAssistantResponse(response);
+    const answer = readAssistantResponse(response);
+    return conversationStyle === 'technical' ? answer : stripServiceCloser(answer);
   }
 
 
@@ -701,7 +707,15 @@ const application = createApplication({
   initializeClient: async (createdClient) => {
     printBanner();
     await logRuntimeDiagnostics();
-    await createdClient.initialize();
+    await initializeWithRetry({
+      initialize: () => createdClient.initialize(),
+      reset: () => createdClient.destroy(),
+      shouldStop: () => !runtimeReadiness.canStart(),
+      onRetry: ({ nextAttempt, attempts }) => terminalPresenter.status(
+        'WHATSAPP NETWORK ERROR', 'yellow',
+        `Koneksi ke WhatsApp Web terputus; mencoba lagi (${nextAttempt}/${attempts}).`,
+      ),
+    });
   },
   stopAccepting: () => {
     runtimeReadiness.stop();

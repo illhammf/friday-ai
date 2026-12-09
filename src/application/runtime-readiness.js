@@ -13,6 +13,9 @@ export function createRuntimeReadinessGate() {
       shutdownStarted = true;
       accepting = false;
     },
+    canStart() {
+      return !shutdownStarted;
+    },
     canAccept() {
       return accepting;
     },

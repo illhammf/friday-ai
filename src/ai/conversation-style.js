@@ -45,6 +45,21 @@ const AFFECTIONATE_PATTERN =
 const CASUAL_PATTERN =
   /\b(?:wkwk+|haha+|hehe+|gass+|gaskeun|dong|deh|nih|sih|kok|santuy|btw|guys|bro|bestie|gak|ga|nggak|enggak|aja|banget)\b/i;
 
+const BANTER_PATTERN =
+  /\b(?:nyenye+|wle+k?|ih+|dih+|idih|ngambek|nyebelin|jahat|(?:males|malas|marah|kesel|kesal|sebel|bete)\s+(?:sama|ama|sm)\s+(?:kamu|lu|lo)|(?:aku|gue|gw)\s+(?:marah+|ngambek|bete|sebel|kesel))(?![\p{L}])|[😂🤣😆😝😜😛🤪😡😤😠🙄😒😏🥺]/iu;
+// A stated reason or heavy topic means the feeling is real, not playful.
+const SERIOUS_PATTERN =
+  /\b(?:karena|gara-gara|soalnya|masalah|serius|beneran|meninggal|sakit|dipecat|putus|bunuh|nyerah|stres+|depresi)\b/i;
+
+const SERVICE_CLOSER =
+  /(?<=[.!?\n\p{Extended_Pictographic}])[ \t\n]*(?:(?:atau\s+)?(?:apa(?:kah)?\s+)?ada\s+(?:hal\s+(?:lain|spesifik)|yang\s+(?:bisa|ingin|mau)|lagi\s+yang)|ada\s+yang\s+bisa)[^.!?\n]*\?[ \t\p{Extended_Pictographic}\uFE0F]*$/iu;
+
+/** Removes a trailing customer-service offer when the reply already says something. */
+export function stripServiceCloser(answer) {
+  const stripped = answer.replace(SERVICE_CLOSER, '').trim();
+  return stripped || answer;
+}
+
 function findExplicitStyle(text) {
   for (const request of EXPLICIT_STYLE_REQUESTS) {
     for (const pattern of request.patterns) {
@@ -114,6 +129,10 @@ export function detectConversationStyle(question, history = []) {
 
   if (TECHNICAL_PATTERN.test(text)) {
     return 'technical';
+  }
+
+  if (BANTER_PATTERN.test(text) && !SERIOUS_PATTERN.test(text)) {
+    return 'banter';
   }
 
   if (EXCITED_PATTERN.test(text)) {
@@ -191,6 +210,19 @@ GAYA RESPONS: TEGAS / PURA-PURA KESAL
   menyerang pengguna maupun orang lain.
 - Jika konteksnya serius atau pengguna sedang rentan, utamakan dukungan
   dan kejujuran daripada berpura-pura marah.
+`,
+
+    banter: `
+GAYA RESPONS: BERCANDA SEPERTI TEMAN DEKAT
+- Pengguna sedang bercanda, menggoda, atau pura-pura ngambek. Ikut mainkan:
+  ekspresif, huruf boleh dipanjangkan, 1-3 emoji yang nyambung.
+- Godaan hanya soal obrolannya; jangan mengomentari wajah atau penampilan.
+- Satu atau dua kalimat pendek. Boleh balik menggoda ringan atau membujuk.
+- Jangan formal, jangan menawarkan bantuan, jangan terdengar seperti konselor.
+- Contoh nada (variasikan, jangan disalin):
+  "Aku marahhh 😡" -> "Ehhh kamuuu marah kenapaaa?? 🥺 sini cerita, jangan manyun dulu 😤👉👈"
+  "Malas sama kamu" -> "Yahhh kok gituu 😭 aku salah apaaa coba"
+  "Nyenye 🤣" -> "Dihh dinyenyein 😤 awas yaa, nyenye balik nih 😝"
 `,
 
     casual: `
