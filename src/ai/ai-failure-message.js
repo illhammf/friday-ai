@@ -36,6 +36,7 @@ export function getAiFailureMessage(error) {
   }
 
   if (
+    error?.code === 'GEMINI_TIMEOUT' ||
     [500, 502, 503, 504].includes(status) ||
     /UNAVAILABLE|high demand|overloaded|temporarily unavailable/i.test(details)
   ) {

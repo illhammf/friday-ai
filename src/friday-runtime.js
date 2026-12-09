@@ -93,10 +93,13 @@ import { createRuntimeReadinessGate } from './application/runtime-readiness.js';
 import { createRuntimeClock } from './application/runtime-clock.js';
 import { createTemporalService, runtimeTemporalInstruction } from './application/temporal-service.js';
 import {
+  createModelHealth,
   generateWithModelFallback,
   getModelChain,
 } from './ai/model-fallback.js';
+import { generateWithRetry } from './ai/provider-attempt.js';
 import { initializeWithRetry } from './whatsapp/startup-retry.js';
+import { chooseWhatsAppSession } from './whatsapp/session-choice.js';
 import whatsapp from 'whatsapp-web.js';
 import qrcode from 'qrcode-terminal';
 import { createRequire } from 'node:module';
@@ -107,6 +110,8 @@ const { Client, LocalAuth, MessageMedia } = whatsapp;
 
 
 const BOT_NAME = process.env.BOT_NAME || 'Friday';
+const WHATSAPP_AUTH_PATH = './.wwebjs_auth';
+const WHATSAPP_CLIENT_ID = 'friday';
 const commandRouter = createCommandRouter({
   botName: BOT_NAME,
   version: packageMetadata.version,
@@ -122,91 +127,7 @@ const senderIdentityVerifier = createSenderIdentityVerifier();
 const runtimeClock = createRuntimeClock();
 const temporalService = createTemporalService({ clock: runtimeClock });
 
-const sleep = (ms) =>
-  new Promise((resolve) => setTimeout(resolve, ms));
-
-function isTemporaryGeminiError(error) {
-  const status = Number(error?.status || error?.code);
-  const message = String(error?.message || error);
-
-  return (
-    [429, 500, 502, 503, 504].includes(status) ||
-    /\b429\b|\b503\b|UNAVAILABLE|high demand|rate.?limit|quota exceeded|overloaded|temporarily unavailable/i.test(message)
-  );
-}
-
-function isGeminiQuotaError(error) {
-  const status = Number(error?.status || error?.code);
-  const message = String(error?.message || error);
-
-  return (
-    status === 429 ||
-    /RESOURCE_EXHAUSTED|quota exceeded|exceeded your current quota|rate.?limit/i.test(
-      message,
-    )
-  );
-}
-
-async function generateWithRetry(model, contents, config, logStage) {
-  const maxAttempts = 2;
-
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const attemptStartedAt = Date.now();
-    try {
-      const providerContext = {
-        providerId: 'google-gemini',
-        modelId: model,
-        attempt,
-        handlerExecutionStarted: false,
-      };
-      logStage?.('ai_provider_attempt', 'started', undefined, providerContext);
-      const response = await ai.models.generateContent({
-        model,
-        contents,
-        config,
-      });
-      logStage?.('ai_provider_attempt', 'completed', undefined, {
-        ...providerContext,
-        durationMs: Date.now() - attemptStartedAt,
-      });
-      return response;
-    } catch (error) {
-      logStage?.('ai_provider_attempt', 'failed', error,
-        {
-          ...getSafeProviderErrorMetadata(error, {
-          providerId: 'google-gemini',
-          modelId: model,
-          handlerExecutionStarted: false,
-          }),
-          attempt,
-          durationMs: Date.now() - attemptStartedAt,
-        });
-      if (!isTemporaryGeminiError(error) || attempt === maxAttempts) {
-        throw error;
-      }
-
-      if (isGeminiQuotaError(error)) {
-        throw error;
-      }
-
-      const delayMs = 1500 * attempt;
-
-      logStage?.('ai_retry_scheduled', 'continued', error,
-        {
-          ...getSafeProviderErrorMetadata(error, {
-          providerId: 'google-gemini',
-          modelId: model,
-          handlerExecutionStarted: false,
-          }),
-          attempt,
-        });
-
-      await sleep(delayMs);
-    }
-  }
-
-  throw new Error('Semua percobaan Gemini gagal.');
-}
+const modelHealth = createModelHealth();
 
 // Warna terminal ANSI, tanpa dependensi tambahan.
 const terminal = {
@@ -225,6 +146,7 @@ function printBanner() {
     name: BOT_NAME.toUpperCase(),
     version: packageMetadata.version,
     model: MODEL,
+    models: MODELS,
   });
   return;
 
@@ -431,11 +353,24 @@ function safeConversationLogMetadata(fields) {
     let response;
 
     logStage?.('ai_provider_request', 'started');
+    const modelChain = modelHealth.order(MODELS);
     response = await generateWithModelFallback(
-      MODELS,
-      (model) => generateWithRetry(model, contents, config, logStage),
+      modelChain,
+      async (model) => {
+        const result = await generateWithRetry({
+          generate: (params) => ai.models.generateContent(params),
+          model,
+          contents,
+          config,
+          logStage,
+          canFallback: modelChain.indexOf(model) < modelChain.length - 1,
+        });
+        modelHealth.markHealthy(model);
+        return result;
+      },
       {
         onFallback: ({ model, nextModel, error }) => {
+          modelHealth.markFailed(model);
           logStage?.('ai_model_fallback', 'continued', error, {
             ...getSafeProviderErrorMetadata(error, {
               providerId: 'google-gemini',
@@ -491,7 +426,7 @@ function configureClientEvents(clientInstance) {
       return;
     }
     fridayReadyAt = Math.floor(Date.now() / 1000);
-    terminalPresenter.status('FRIDAY ONLINE', 'green', `WhatsApp connected · ${MODEL} · menunggu pesan`);
+    terminalPresenter.status('FRIDAY ONLINE', 'green', `akun ${describeLinkedAccount(clientInstance)} · ${MODELS.join(' → ')} · menunggu pesan`);
     return;
 
     const c = terminal;
@@ -517,6 +452,33 @@ function configureClientEvents(clientInstance) {
     terminalPresenter.status('WHATSAPP DISCONNECTED', 'red', 'Koneksi terputus; tidak ada pesan otomatis yang dikirim ulang.');
     return;
   });
+}
+
+async function selectWhatsAppSession() {
+  const quietLogs = ['json', 'quiet'].includes(process.env.FRIDAY_LOG_MODE);
+  const choice = await chooseWhatsAppSession({
+    dataPath: WHATSAPP_AUTH_PATH,
+    clientId: WHATSAPP_CLIENT_ID,
+    isInteractive: Boolean(process.stdin.isTTY && process.stdout.isTTY) && !quietLogs,
+  });
+
+  if (choice.action === 'cancel') {
+    throw Object.assign(new Error('Dibatalkan dari menu.'), { code: 'USER_CANCELLED' });
+  }
+  if (choice.action === 'resume') {
+    terminalPresenter.status('WHATSAPP SESI TERSIMPAN', 'green', 'Melanjutkan WhatsApp yang sudah tertaut; tidak perlu scan QR.');
+  } else if (choice.action === 'new') {
+    terminalPresenter.status('WHATSAPP BARU', 'yellow', 'Sesi lama diarsipkan di .wwebjs_auth/archive; scan QR untuk menautkan.');
+  } else {
+    terminalPresenter.status('WHATSAPP BELUM TERTAUT', 'yellow', 'Belum ada sesi tersimpan; scan QR sekali, setelah itu otomatis tersimpan.');
+  }
+}
+
+function describeLinkedAccount(clientInstance) {
+  const info = clientInstance?.info;
+  const number = String(info?.wid?.user || '');
+  const masked = number.length > 4 ? `…${number.slice(-4)}` : '';
+  return [info?.pushname, masked].filter(Boolean).join(' ') || 'akun tidak diketahui';
 }
 
 async function logRuntimeDiagnostics() {
@@ -684,8 +646,8 @@ const application = createApplication({
   createClient: async () => {
     client = new Client({
       authStrategy: new LocalAuth({
-        clientId: 'friday',
-        dataPath: './.wwebjs_auth',
+        clientId: WHATSAPP_CLIENT_ID,
+        dataPath: WHATSAPP_AUTH_PATH,
       }),
       puppeteer: {
         headless: true,
@@ -707,6 +669,7 @@ const application = createApplication({
   initializeClient: async (createdClient) => {
     printBanner();
     await logRuntimeDiagnostics();
+    await selectWhatsAppSession();
     await initializeWithRetry({
       initialize: () => createdClient.initialize(),
       reset: () => createdClient.destroy(),

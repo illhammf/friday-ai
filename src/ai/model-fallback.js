@@ -25,6 +25,8 @@ export function isModelFallbackError(error) {
     .join(' ');
 
   return (
+    error?.code === 'GEMINI_TIMEOUT' ||
+    ['TimeoutError', 'AbortError'].includes(error?.name) ||
     status === 429 ||
     [500, 502, 503, 504].includes(status) ||
     status === 404 ||
@@ -63,4 +65,27 @@ export async function generateWithModelFallback(
       onFallback({ model, nextModel, error });
     }
   }
+}
+
+/** Remembers models that just failed so the next requests skip straight past them. */
+export function createModelHealth({ cooldownMs = 90_000, now = Date.now } = {}) {
+  const unavailableUntil = new Map();
+  const isCoolingDown = (model) => (unavailableUntil.get(model) ?? 0) > now();
+
+  return Object.freeze({
+    /** Healthy models first; cooling ones stay as a last resort. */
+    order(models) {
+      const healthy = models.filter((model) => !isCoolingDown(model));
+      return healthy.length === 0
+        ? [...models]
+        : [...healthy, ...models.filter((model) => isCoolingDown(model))];
+    },
+    markFailed(model) {
+      unavailableUntil.set(model, now() + cooldownMs);
+    },
+    markHealthy(model) {
+      unavailableUntil.delete(model);
+    },
+    isCoolingDown,
+  });
 }

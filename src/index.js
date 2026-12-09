@@ -10,6 +10,7 @@ if (
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
   startFriday().catch((error) => {
+    if (error?.code === 'USER_CANCELLED') return;
     console.error('Gagal menjalankan WhatsApp:', error);
     process.exitCode = 1;
   });
