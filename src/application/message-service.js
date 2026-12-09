@@ -8,6 +8,7 @@ import {
   getUnsupportedActionResponse,
   isVoiceResponseRequest,
 } from '../ai/action-intent.js';
+import { MAX_SPEECH_CHARACTERS, toSpeechText } from '../ai/voice-answer.js';
 
 /**
  * @typedef {Object} NormalizedIncomingMessage
@@ -152,9 +153,10 @@ export function createMessageService(dependencies) {
       emitStage('reply_submission', 'started');
       try {
         const result = await transport.reply(text);
+        // WhatsApp Web can resolve without a message object after sending, so
+        // callers still record the turn; only a rejection means "not recorded".
         emitStage('reply_submission', result == null ? 'uncertain' : 'submitted',
           result == null ? Object.assign(new Error('Reply result is missing.'), { code: 'TRANSPORT_UNCERTAIN' }) : undefined);
-        if (result == null) await persistPendingUserTurn();
         return result;
       } catch (error) {
         emitStage('reply_submission', 'uncertain', error);
@@ -169,7 +171,6 @@ export function createMessageService(dependencies) {
         const result = await send();
         emitStage(stage, result == null ? 'uncertain' : 'submitted',
           result == null ? Object.assign(new Error('Outbound result is missing.'), { code: 'TRANSPORT_UNCERTAIN' }) : undefined);
-        if (result == null) await persistPendingUserTurn();
         return result;
       } catch (error) {
         emitStage(stage, 'uncertain', error);
@@ -278,7 +279,7 @@ export function createMessageService(dependencies) {
 
       const unsupportedAction = classifyUnsupportedAction(question);
       if (unsupportedAction) {
-        const playful = /\b(?:wkwk+|haha+|hehe+|hehw|😂|🤣)\b/i.test(question);
+        const playful = !/\b(?:tolong|please|mohon)\b/i.test(question);
         try {
           await submitReply(getUnsupportedActionResponse(unsupportedAction, { playful }));
         } catch {
@@ -507,15 +508,11 @@ export function createMessageService(dependencies) {
                 media,
                 stickerOptions,
               );
-              const sentStickerMessage = await submitMedia('sticker_submission', () => dependencies.deliver.sendSticker(
+              await submitMedia('sticker_submission', () => dependencies.deliver.sendSticker(
                 message.chatId,
                 stickerResult,
                 dependencies.botName,
               ));
-              if (sentStickerMessage == null) {
-                return;
-              }
-
               const userMessage = isGroup
                 ? `${senderName}: ${question}`
                 : question;
@@ -523,12 +520,12 @@ export function createMessageService(dependencies) {
               await saveSubmittedConversationTurn(
                 conversationSessionIds,
                 userMessage,
-                'Stiker berhasil dibuat dan dikirim.',
+                'Stiker dibuat dan diserahkan ke WhatsApp.',
                 emitStage,
               );
               dependencies.logger?.event(
                 'success',
-                'Stiker berhasil dibuat dan dikirim',
+                'Stiker diserahkan ke WhatsApp',
                 'WhatsApp',
               );
             } catch (error) {
@@ -574,15 +571,11 @@ export function createMessageService(dependencies) {
           const caption = (
             generatedImage.text || 'Ini gambar yang kamu minta.'
           ).slice(0, 1000);
-          const sentImageMessage = await submitMedia('image_submission', () => dependencies.deliver.sendImage(
+          await submitMedia('image_submission', () => dependencies.deliver.sendImage(
             message.chatId,
             generatedImage,
             dependencies.formatMessage(caption),
           ));
-          if (sentImageMessage == null) {
-            return;
-          }
-
           const userMessage = isGroup
             ? `${senderName}: ${question}`
             : question;
@@ -595,7 +588,7 @@ export function createMessageService(dependencies) {
           );
           dependencies.logger?.event(
             'success',
-            'Gambar berhasil dibuat dan dikirim',
+            'Gambar diserahkan ke WhatsApp',
             'WhatsApp',
           );
           return;
@@ -630,12 +623,19 @@ export function createMessageService(dependencies) {
 
         if (isVoiceNote || asksForVoice) {
           let audioResult = null;
-          let audioSent = false;
           let assistantResponseSubmitted = false;
           let voiceSubmissionStarted = false;
 
+          const speech = toSpeechText(answer);
+
           try {
-            audioResult = await dependencies.audio.generate(answer);
+            if (!speech) {
+              throw Object.assign(new Error('Answer has no speakable content.'), { code: 'VOICE_EMPTY_ANSWER' });
+            }
+            if (speech.length > MAX_SPEECH_CHARACTERS) {
+              throw Object.assign(new Error('Answer is too long to speak.'), { code: 'VOICE_ANSWER_TOO_LONG' });
+            }
+            audioResult = await dependencies.audio.generate(speech);
 
             if (!audioResult?.path) {
               throw new Error(
@@ -643,18 +643,14 @@ export function createMessageService(dependencies) {
               );
             }
 
-            const sentVoiceMessage = await submitMedia('voice_submission', () => {
+            await submitMedia('voice_submission', () => {
               voiceSubmissionStarted = true;
               return dependencies.deliver.sendVoice(message.chatId, audioResult.path);
             });
-            if (sentVoiceMessage == null) {
-              return;
-            }
-            audioSent = true;
             assistantResponseSubmitted = true;
             dependencies.logger?.event(
               'voice',
-              'Voice Note berhasil dikirim',
+              'Voice Note diserahkan ke WhatsApp',
               'WhatsApp',
             );
           } catch (error) {
@@ -663,22 +659,21 @@ export function createMessageService(dependencies) {
             // If the Voice Note submission itself failed, its remote outcome
             // is uncertain. Do not send the same answer again as text.
             if (!voiceSubmissionStarted) {
-              const fallbackText = dependencies.audio.getFailureMessage(
-                error,
-                answer,
-              );
+              const fallbackText = error?.code === 'VOICE_EMPTY_ANSWER'
+                ? 'Isi jawabannya belum berhasil kususun. Coba tanyakan sekali lagi ya.'
+                : error?.code === 'VOICE_ANSWER_TOO_LONG'
+                  ? `Jawabannya kepanjangan untuk Voice Note, jadi kukirim teks ya.\n\n${answer}`
+                  : dependencies.audio.getFailureMessage(error, answer);
 
               try {
                 const formattedFallback = dependencies.formatMessage(fallbackText);
-                const containsAssistantAnswer =
+                const containsAssistantAnswer = Boolean(speech) &&
                   Buffer.byteLength(formattedFallback, 'utf8') <=
                   MAX_ASSISTANT_RESPONSE_BYTES;
-                const sentTextMessage = await submitReply(containsAssistantAnswer
+                await submitReply(containsAssistantAnswer || !speech
                   ? formattedFallback
                   : 'Voice Note tidak tersedia dan jawaban terlalu panjang untuk dikirim. Coba minta rangkuman, ya.');
-                if (sentTextMessage != null) {
-                  assistantResponseSubmitted = containsAssistantAnswer;
-                }
+                assistantResponseSubmitted = containsAssistantAnswer;
               } catch (replyError) {
                 // The reply submission stage records the uncertain result.
               }
@@ -696,12 +691,6 @@ export function createMessageService(dependencies) {
             }
           }
 
-          if (audioSent) {
-            dependencies.logger?.event(
-              'voice',
-              'Proses pengiriman selesai',
-            );
-          }
           if (assistantResponseSubmitted) {
             const userText = isGroup ? `${senderName}: ${question}` : question;
             await saveSubmittedConversationTurn(
@@ -719,10 +708,7 @@ export function createMessageService(dependencies) {
             throw error;
           }
           try {
-            const sentMessage = await submitReply(formattedAnswer);
-            if (sentMessage == null) {
-              return;
-            }
+            await submitReply(formattedAnswer);
           } catch (error) {
             // The remote send may have completed before the transport failed.
             // Do not send a second fallback message with an uncertain outcome.
@@ -737,7 +723,7 @@ export function createMessageService(dependencies) {
           );
           dependencies.logger?.event(
             'success',
-            'Jawaban teks berhasil dikirim',
+            'Jawaban teks diserahkan ke WhatsApp',
             'WhatsApp',
           );
         }

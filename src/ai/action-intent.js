@@ -4,31 +4,36 @@
  * require an honest capability response before the model is asked to answer.
  */
 
+const VOICE_NOUN = '(?:vn|voice[\\s-]?note|voice message|pesan suara)';
+const VOICE_REQUESTS = [
+  `\\b(?:pakai|pake|via|lewat|melalui|menggunakan|dengan|dalam bentuk)\\s+(?:${VOICE_NOUN}|suara|audio)(?![\\p{L}])`,
+  `\\b(?:kirim|buat|bikin|ubah|jadikan|balas|bales|jawab)(?:in|kan|lah)?\\b.{0,60}\\b${VOICE_NOUN}\\b`,
+  `\\b${VOICE_NOUN}(?:in\\b|\\s+(?:aja|dong|ya+)\\b)`,
+  `^(?:friday[\\s,:-]+)?(?:(?:coba|tolong|bisa)\\s+)?(?:bacakan|bacain|ucapkan|ngomong)\\b`,
+].map((source) => new RegExp(source, 'iu'));
+
 export function isVoiceResponseRequest(text) {
-  const value = String(text || '');
-  return (
-    /\b(?:vn|voice[\s-]?note|voice message|pesan suara)\b/i.test(value) ||
-    /\b(?:balas|jawab|bales)(?:lah)?\b.{0,100}\b(?:pakai|pake|dengan|menggunakan|lewat|melalui)\s+(?:vn|suara|voice[\s-]?note|audio)\b/i.test(value) ||
-    /\b(?:kirim|buat|bikin|ubah|jadikan)\b.{0,60}\b(?:vn|voice[\s-]?note|pesan suara)\b/i.test(value) ||
-    /\b(?:ngomong|berbicara|ucapkan|bacakan)\b/i.test(value)
-  );
+  const value = String(text || '').trim();
+  if (/\b(?:jangan|gak usah|nggak usah|ga usah|tidak usah|tanpa)\b.{0,20}\b(?:vn|voice|suara|audio)\b/i.test(value)) {
+    return false;
+  }
+  return VOICE_REQUESTS.some((pattern) => pattern.test(value));
 }
+
+// Only a command addressed to Friday counts; mentioning an action does not.
+const COMMAND_START = '^(?:(?:friday|fri|tolong|coba|bisa|boleh|kamu|please|mohon|ayo|yuk)[\\s,:-]+)*';
+const UNSUPPORTED_ACTIONS = [
+  ['leave_group', '(?:leave|keluar)\\b.{0,30}\\b(?:grup|group)\\b'],
+  ['delete_file', '(?:hapus(?:in|kan)?|delete)\\b.{0,30}\\b(?:file|berkas|folder)\\b'],
+  ['send_message', '(?:kirim(?:in|kan)?|send)\\b.{0,30}\\b(?:pesan|message|chat)\\b.{0,20}\\b(?:ke|to|buat)\\b'],
+].map(([kind, source]) => [kind, new RegExp(COMMAND_START + source, 'i')]);
 
 export function classifyUnsupportedAction(text) {
   const value = String(text || '').trim();
   if (!value || /\b(?:cara|bagaimana|gimana|apa itu|jelaskan|tutorial)\b/i.test(value)) {
     return null;
   }
-  if (/\b(?:leave|keluar)\b.{0,40}\b(?:grup|group)\b|\b(?:grup|group)\b.{0,40}\b(?:leave|keluar)\b/i.test(value)) {
-    return 'leave_group';
-  }
-  if (/\b(?:hapus|delete)\b.{0,50}\b(?:file|berkas|folder)\b/i.test(value)) {
-    return 'delete_file';
-  }
-  if (/\b(?:kirim|send)\b.{0,70}\b(?:pesan|message|chat)\b/i.test(value)) {
-    return 'send_message';
-  }
-  return null;
+  return UNSUPPORTED_ACTIONS.find(([, pattern]) => pattern.test(value))?.[0] ?? null;
 }
 
 export function getUnsupportedActionResponse(kind, { playful = false } = {}) {

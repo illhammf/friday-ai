@@ -8,7 +8,7 @@ import {
 
 test('recognizes voice response requests without confusing explanations with progress', () => {
   assert.equal(isVoiceResponseRequest('Jelaskan apa itu Git Clone pakai VN yaa'), true);
-  assert.equal(isVoiceResponseRequest('Apa itu voice note?'), true);
+  assert.equal(isVoiceResponseRequest('Apa itu voice note?'), false);
   assert.equal(isVoiceResponseRequest('Jelaskan Git Clone'), false);
 });
 

@@ -59,6 +59,7 @@ import { getAiFailureMessage } from './ai/ai-failure-message.js';
 import { ASSISTANT_REQUEST_LIMITS } from './ai/assistant-request.js';
 import {
   buildConversationContents,
+  dropStaleUnanswered,
   normalizeConversationHistory,
   readAssistantResponse,
 } from './ai/conversation-context.js';
@@ -71,6 +72,7 @@ import {
   selectConversationContext,
 } from './ai/conversation-context-policy.js';
 import { isVoiceResponseRequest } from './ai/action-intent.js';
+import { getListFactsInstruction } from './ai/list-analysis.js';
 import { createMessageService } from './application/message-service.js';
 import { createTerminalPresenter } from './application/terminal-presenter.js';
 import {
@@ -356,10 +358,8 @@ function safeConversationLogMetadata(fields) {
 
     const rawHistory = database.loadHistory(activeSession, 10);
     const normalizedHistory = normalizeConversationHistory(rawHistory);
-    const historySelection = selectConversationContext(
-      normalizedHistory.history,
-      question,
-    );
+    const answeredHistory = dropStaleUnanswered(normalizedHistory.history);
+    const historySelection = selectConversationContext(answeredHistory, question);
     const history = historySelection.history;
     if (normalizedHistory.removedEmptyEntries > 0) {
       logEvent(
@@ -399,7 +399,7 @@ function safeConversationLogMetadata(fields) {
         systemInstruction,
         runtimeTemporalInstruction(runtimeClock),
         (voiceRequested || isVoiceResponseRequest(question))
-          ? 'FORMAT JAWABAN: VOICE NOTE\nJawab substansi yang diminta pengguna secara langsung. Teks jawaban ini akan dibacakan sebagai audio; jangan menyebut proses internal, provider, pembuatan audio, pengiriman, atau status pemrosesan. Buat penjelasan speech-ready yang natural dan lengkap sesuai pertanyaan.'
+          ? 'FORMAT JAWABAN: VOICE NOTE\nJawab substansi yang diminta pengguna secara langsung. Teks jawaban ini akan dibacakan sebagai audio; jangan menyebut proses internal, provider, pembuatan audio, pengiriman, atau status pemrosesan. Buat penjelasan speech-ready yang natural dan lengkap sesuai pertanyaan, tanpa Markdown, paling panjang sekitar 3000 karakter.'
           : '',
         isGroup
           ? (useSharedGroupContext
@@ -409,6 +409,8 @@ function safeConversationLogMetadata(fields) {
         getConversationIntentInstruction(historySelection.intent),
         dynamicStyle,
         getMemoryInstruction(userMemories),
+        // Counted over the unfiltered history: the list may be outside the selected context.
+        getListFactsInstruction(question, normalizedHistory.history),
       ].filter(Boolean).join('\n\n'),
     };
 

@@ -194,7 +194,7 @@ test('emits correlated safe stage fields without logging message or answer conte
   assert.equal(serializedStages.includes('Jawaban AI'), false);
 });
 
-test('records an uncertain null reply result and persists only the received user message', async () => {
+test('records the turn once when a reply resolves without a message object', async () => {
   const stages = [];
   const { calls, service } = createHarness({
     logger: { stage: (stage, fields) => stages.push({ stage, ...fields }) },
@@ -205,6 +205,7 @@ test('records an uncertain null reply result and persists only the received user
 
   assert.deepEqual(calls.filter(([type]) => type === 'save'), [
     ['save', 'private:user-1@c.us', 'user', 'Halo Friday'],
+    ['save', 'private:user-1@c.us', 'model', 'Jawaban AI'],
   ]);
   assert.equal(calls.some(([type]) => type === 'reply'), false);
   assert.ok(stages.some(({ stage, outcome, category }) =>
@@ -350,14 +351,14 @@ test('does not send a fallback after an uncertain final WhatsApp reply failure',
   ]);
 });
 
-test('persists a received user message once when WhatsApp reply resolves undefined', async () => {
+test('persists the user and assistant turn once when WhatsApp reply resolves undefined', async () => {
   const { calls, service } = createHarness();
   await service.handle(createMessage(), { reply: async () => undefined });
 
   assert.deepEqual(calls.filter(([type]) => type === 'save'), [
     ['save', 'private:user-1@c.us', 'user', 'Halo Friday'],
+    ['save', 'private:user-1@c.us', 'model', 'Jawaban AI'],
   ]);
-  assert.equal(calls.some(([type, , role]) => type === 'save' && role === 'model'), false);
 });
 
 test('does not send a text fallback after uncertain video delivery', async () => {
@@ -431,7 +432,7 @@ test('does not resend an uncertain Voice Note answer as text', async () => {
   ]);
 });
 
-test('persists inbound text but not assistant text when WhatsApp resolves without a sent-message result', async () => {
+test('records the answer but keeps delivery uncertain when WhatsApp returns no message object', async () => {
   const stages = [];
   const { calls, service } = createHarness({
     logger: { stage: (stage, fields) => stages.push({ stage, ...fields }) },
@@ -446,6 +447,7 @@ test('persists inbound text but not assistant text when WhatsApp resolves withou
   assert.equal(calls.filter(([type]) => type === 'reply').length, 1);
   assert.deepEqual(calls.filter(([type]) => type === 'save'), [
     ['save', 'private:user-1@c.us', 'user', 'Halo Friday'],
+    ['save', 'private:user-1@c.us', 'model', 'Jawaban AI'],
   ]);
   assert.ok(stages.some(({ stage, outcome, category }) =>
     stage === 'reply_submission' && outcome === 'uncertain' && category === 'transport_uncertain'));
@@ -820,7 +822,7 @@ test('saves generated-image history only after sending the image', async () => {
   assert.equal(calls.some(([type]) => type === 'ask'), false);
 });
 
-test('preserves only the generated-image request when WhatsApp returns no message result', async () => {
+test('records the generated-image turn when WhatsApp returns no message result', async () => {
   const stages = [];
   const { calls, service } = createHarness({
     deliver: { sendImage: async () => undefined },
@@ -830,6 +832,7 @@ test('preserves only the generated-image request when WhatsApp returns no messag
   assert.equal(calls.some(([type]) => type === 'sendImage'), false);
   assert.deepEqual(calls.filter(([type]) => type === 'save'), [
     ['save', 'private:user-1@c.us', 'user', 'Buat gambar seekor kucing'],
+    ['save', 'private:user-1@c.us', 'model', 'Gambar dibuat untuk permintaan: Buat gambar seekor kucing'],
   ]);
   assert.ok(stages.some(({ stage, outcome, category }) =>
     stage === 'image_submission' && outcome === 'uncertain' && category === 'transport_uncertain'));

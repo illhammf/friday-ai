@@ -11,7 +11,7 @@ const GENERIC_CONTEXT_TERMS = new Set([
   'baru', 'saja', 'sedang', 'ingin', 'memahami', 'topik', 'sebutkan',
   'kembali', 'ceritakan', 'sebelumnya', 'minta', 'hal', 'tadi', 'pernah',
 ]);
-const TOPIC_SWITCH_PATTERN = /\b(?:sekarang|now|ganti|switch|pindah|beralih|bahas|membahas|discuss|let['’]?s\s+(?:discuss|talk)|let's)\b/i;
+const TOPIC_SWITCH_PATTERN = /\b(?:ganti|switch|pindah|beralih|bahas|membahas|discuss|let['’]?s\s+(?:discuss|talk)|let's)\b/i;
 const HISTORICAL_RECALL_PATTERN = /\b(?:sebelumnya|sebelum|tadi|barusan|yang\s+(?:aku|saya)\s+(?:bilang|ceritakan|minta)|apa\s+yang\s+(?:aku|saya)|previous(?:ly)?|earlier|before|what\s+did\s+i)\b/i;
 const CONTINUATION_PATTERN = /^(?:lanjut(?:kan)?|terus(?: bagaimana)?|jelaskan\s+(?:bagian|yang)\s+(?:itu|kedua|tadi)|berikan\s+contoh(?:nya)?|contohnya|bisa\s+(?:lebih\s+)?detail|kenapa\s+begitu|how\s+does\s+it\s+work|continue)\b/i;
 const SOCIAL_REPAIR_PATTERN = /\b(?:love|lov(e|enya)|hati|emoji|emot|hangat|hangatnya|manis|kurang\s+hangat)\b/i;
@@ -50,7 +50,15 @@ export function isPreviousTopicRecallQuestion(question) {
 }
 
 export function isConversationCorrection(question) {
-  return /\b(?:ngaco|salah|bukan|yakin|harusnya|seharusnya|jangan|gausah|gak\s+usah|nggak\s+usah|tidak\s+usah|masih\s+ikut)\b/i.test(String(question || ''));
+  return /\b(?:ngaco|salah(?!\s+(?:satu|dua))|bukan|yakin|harusnya|seharusnya|jangan\s+(?:minta\s+maaf|bahas|pakai|pake|lagi|terus)|gausah|gak\s+usah|nggak\s+usah|tidak\s+usah|masih\s+ikut)\b/i.test(String(question || ''));
+}
+
+export function isLaughter(question) {
+  return /^(?:(?:wk|kw|ha|he|hi){2,}[wkh]*[\s!.\p{Extended_Pictographic}]*|[😂🤣😆😅\s]+)$/iu.test(String(question || '').trim());
+}
+
+export function isClarificationRequest(question) {
+  return /\b(?:(?:ga|gak|nggak|enggak|tidak)\s+(?:jelas|nyambung|paham|ngerti)|apaan\s+sih|maksud(?:nya|mu)\s+(?:apa|gimana))\b/i.test(String(question || ''));
 }
 
 export function isSocialRepairQuestion(question) {
@@ -91,6 +99,17 @@ export function selectConversationContext(history, question, {
   earlierLimit = RELEVANT_EARLIER_MESSAGES,
 } = {}) {
   const entries = Array.isArray(history) ? history : [];
+  const reaction = isLaughter(question) ? 'laughter'
+    : isClarificationRequest(question) ? 'clarification' : null;
+  if (reaction) {
+    return Object.freeze({
+      history: Object.freeze(entries.slice(-2)),
+      recentCount: Math.min(entries.length, 2),
+      relevantEarlierCount: 0,
+      excludedEarlierCount: Math.max(0, entries.length - 2),
+      intent: reaction,
+    });
+  }
   if (isShortNonSubstantiveMessage(question)) {
     return Object.freeze({
       history: Object.freeze([]),
@@ -265,7 +284,9 @@ export function selectConversationContext(history, question, {
 
 export function getConversationIntentInstruction(intent) {
   const instructions = {
-    short: 'Pesan terbaru adalah sapaan atau tes singkat. Jawab singkat dan natural; jangan menjelaskan topik lama.',
+    short: 'Pesan terbaru adalah sapaan atau tes singkat. Balas satu kalimat santai seperti teman chat; jangan menyebut "sistem", jangan menawarkan bantuan secara formal, jangan menjelaskan topik lama.',
+    laughter: 'Pengguna sedang tertawa. Balas reaksi singkat yang nyambung dengan pertukaran terakhir, tanpa penjelasan baru.',
+    clarification: 'Pengguna bingung dengan jawaban terakhirmu. Jelaskan ulang maksudnya dengan lebih sederhana dan langsung, tanpa rentetan permintaan maaf.',
     identity: 'Pesan terbaru menanyakan FRIDAY. Jawab identitas, peran, kemampuan nyata, atau pengembang secara langsung; jangan menambahkan topik teknis lama.',
     open_topic: 'Pengguna ingin memilih topik baru. Tanggapi santai dan tanyakan topik yang ingin dibahas tanpa menghidupkan topik lama.',
     topic_switch: 'Pesan terbaru menetapkan topik baru. Fokuskan jawaban pada topik baru dan jangan membawa topik lama kecuali diminta.',
@@ -273,7 +294,7 @@ export function getConversationIntentInstruction(intent) {
     historical_recall: 'Pengguna meminta informasi historis. Gunakan history yang tersedia tanpa menjadikan topik lama sebagai topik aktif setelah jawaban ini.',
     active_topic: 'Jawab berdasarkan topik aktif terbaru. Jangan merangkum seluruh riwayat atau mengulang pertanyaan lama yang tidak relevan.',
     previous_topic_recall: 'Pengguna menanyakan topik yang diajukan sebelum perpindahan topik. Gunakan pertukaran tepat sebelum switch; bedakan topik yang baru diusulkan dari materi yang benar-benar sudah dibahas.',
-    correction: 'Pengguna sedang mengoreksi respons atau gaya FRIDAY. Akui singkat, minta maaf bila sesuai, dan terapkan koreksi tanpa mengulang sapaan atau topik lama.',
+    correction: 'Pengguna sedang mengoreksi respons atau gaya FRIDAY. Akui dalam beberapa kata saja lalu langsung terapkan; jangan mengumumkan perubahan perilaku, jangan minta maaf bila yang diminta hanya gaya, jangan mengulang sapaan atau topik lama.',
     social_repair: 'Pengguna meminta perbaikan respons sosial sebelumnya, misalnya reaksi hangat atau emoji yang terlewat. Balas singkat, hangat, dan langsung perbaiki; jangan defensif, jangan menjelaskan panjang, dan jangan memaksakan emoji di luar konteks.',
     continuation: 'Pesan terbaru melanjutkan topik aktif. Gunakan pertukaran relevan terakhir dan jawab langsung.',
     ambiguous_reference: 'Referensi pengguna belum cukup jelas. Jangan menebak; minta pengguna menyebutkan topik atau bagian yang dimaksud secara singkat.',

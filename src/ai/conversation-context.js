@@ -56,6 +56,15 @@ export function normalizeConversationHistory(history) {
   });
 }
 
+/**
+ * A user message followed by another user message never got a recorded reply.
+ * Only the latest one is kept so the model does not answer a stale backlog.
+ */
+export function dropStaleUnanswered(history) {
+  return history.filter((message, index) =>
+    !(message.role === 'user' && history[index + 1]?.role === 'user'));
+}
+
 function toGeminiPart(part) {
   if (part.type === 'text') return { text: part.text };
   return {

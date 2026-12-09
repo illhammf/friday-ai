@@ -330,7 +330,7 @@ test('database, application lifecycle, and message service share only injected t
   });
 });
 
-test('preserves an inbound turn after uncertain reply so the next request loads it without false assistant history', { skip: skipSQLiteTests }, async () => {
+test('keeps the full turn when a reply resolves without a message object so the next request sees it as answered', { skip: skipSQLiteTests }, async () => {
   await withTemporaryDirectory(async (directory) => {
     const database = sqliteModule.createDatabase({
       dbPath: join(directory, 'uncertain-conversation.sqlite'),
@@ -404,6 +404,7 @@ test('preserves an inbound turn after uncertain reply so the next request loads 
       });
       assert.deepEqual(database.loadHistory('private:owner@c.us'), [
         { role: 'user', parts: [{ text: 'Perkenalkan dirimu.' }] },
+        { role: 'model', parts: [{ text: 'answer-1' }] },
       ]);
 
       await service.handle(makeMessage('second', 'Apa yang baru saja aku minta?', 3), {
@@ -412,6 +413,7 @@ test('preserves an inbound turn after uncertain reply so the next request loads 
 
       assert.deepEqual(observedRequests[1].history, [
         { role: 'user', parts: [{ text: 'Perkenalkan dirimu.' }] },
+        { role: 'model', parts: [{ text: 'answer-1' }] },
       ]);
       const prompt = buildConversationContents({
         question: observedRequests[1].question,
@@ -419,14 +421,13 @@ test('preserves an inbound turn after uncertain reply so the next request loads 
         systemInstruction: 'test',
       });
       assert.deepEqual(prompt.contents, [
-        { role: 'user', parts: [
-          { text: 'Perkenalkan dirimu.' },
-          { text: 'Apa yang baru saja aku minta?' },
-        ] },
+        { role: 'user', parts: [{ text: 'Perkenalkan dirimu.' }] },
+        { role: 'model', parts: [{ text: 'answer-1' }] },
+        { role: 'user', parts: [{ text: 'Apa yang baru saja aku minta?' }] },
       ]);
-      assert.equal(prompt.contents.at(-1).parts[1].text, 'Apa yang baru saja aku minta?');
       assert.deepEqual(database.loadHistory('private:owner@c.us'), [
         { role: 'user', parts: [{ text: 'Perkenalkan dirimu.' }] },
+        { role: 'model', parts: [{ text: 'answer-1' }] },
         { role: 'user', parts: [{ text: 'Apa yang baru saja aku minta?' }] },
         { role: 'model', parts: [{ text: 'answer-2' }] },
       ]);
@@ -441,10 +442,10 @@ test('preserves an inbound turn after uncertain reply so the next request loads 
         systemInstruction: 'test',
       });
       assert.deepEqual(thirdPrompt.contents.map(({ role }) => role), [
-        'user', 'model', 'user',
+        'user', 'model', 'user', 'model', 'user',
       ]);
-      assert.deepEqual(thirdPrompt.contents[0].parts.map(({ text }) => text), [
-        'Perkenalkan dirimu.', 'Apa yang baru saja aku minta?',
+      assert.deepEqual(thirdPrompt.contents.slice(0, 4).map(({ parts }) => parts[0].text), [
+        'Perkenalkan dirimu.', 'answer-1', 'Apa yang baru saja aku minta?', 'answer-2',
       ]);
       assert.equal(thirdPrompt.contents.at(-1).parts[0].text,
         'Lanjutkan dari pertanyaan tadi.');
